@@ -1,0 +1,16 @@
+table,kind,max_abs_diff,tolerance,passed
+model_frame.csv,point estimates,9.094947017729282e-13,1e-6,true
+coefficients_m0.csv,point estimates,8.881784197001252e-16,1e-6,true
+coefficients_m1.csv,point estimates,1.3500311979441904e-13,1e-6,true
+metrics.csv,point estimates,1.1102230246251565e-16,1e-6,true
+calibration_test.csv,point estimates,2.914335439641036e-16,1e-6,true
+calibration_test_m0.csv,point estimates,1.6653345369377348e-16,1e-6,true
+pick_curve.csv,point estimates,3.885780586188048e-16,1e-6,true
+test_predictions.csv,point estimates,9.094947017729282e-13,1e-6,true
+split_comparison.csv,point estimates,2.220446049250313e-16,1e-6,true
+pick_bands.csv,point estimates,1.6653345369377348e-16,1e-6,true
+validation.csv,point estimates,1.1102230246251565e-16,1e-6,true
+intervals.csv,point estimates,1.1102230246251565e-16,1e-6,true
+intervals.csv,bootstrap endpoints,0.004863344796427693,0.01,true
+intervals.csv,bootstrap endpoints,0.0,1.0,true
+pick_curve_band.csv,bootstrap endpoints,0.007937568785743476,0.02,true

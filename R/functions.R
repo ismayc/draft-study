@@ -7,6 +7,18 @@ TEST_YEARS <- 2019:2022
 ROTATION_MIN <- 2000
 CLASS_NUM <- c(Fr = 1, So = 2, Jr = 3, Sr = 4)
 
+# Uncertainty and robustness settings, mirrored from python/02_model.py.
+# Each language draws its own bootstrap resamples, so interval endpoints
+# reconcile within a tolerance, not exactly.
+N_BOOT <- 2000
+SEED <- 20261128
+CI_LEVEL <- 0.95
+CV_FOLDS <- 5
+PICK_BANDS <- tibble::tribble(
+  ~pick_lo, ~pick_hi,
+  1, 3, 4, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51, 60
+)
+
 FEATURES <- c("log_pick", "age", "ht_in", "obpm", "dbpm", "usg", "ts_per",
               "orb_per", "drb_per", "ast_per", "to_per", "blk_per", "stl_per",
               "three_a_pg", "ftr", "class_num")
@@ -99,6 +111,36 @@ auc <- function(pred, y) {
 log_loss <- function(pred, y) {
   p <- pmin(pmax(pred, 1e-12), 1 - 1e-12)
   -mean(y * log(p) + (1 - y) * log(1 - p))
+}
+
+#' Wilson score interval for a proportion k / n.
+wilson <- function(k, n, level = CI_LEVEL) {
+  z <- qnorm(0.5 + level / 2)
+  p <- k / n
+  centre <- (p + z^2 / (2 * n)) / (1 + z^2 / n)
+  half <- z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2)) / (1 + z^2 / n)
+  c(lo = centre - half, hi = centre + half)
+}
+
+#' Percentile interval (quantile type 7, the numpy default).
+percentile_ci <- function(draws, level = CI_LEVEL) {
+  unname(quantile(draws, c((1 - level) / 2, (1 + level) / 2), type = 7))
+}
+
+#' First pick (1-based) whose curve value is closest to one half.
+coin_flip_pick <- function(curve) which.min(abs(curve - 0.5))
+
+#' Out-of-fold predictions: each fold scored by a model fit on the rest.
+out_of_fold <- function(df, features, fold) {
+  X <- cbind(1, as.matrix(df[features]))
+  y <- df$rotation
+  pred <- numeric(nrow(df))
+  for (k in unique(fold)) {
+    held <- fold == k
+    pred[held] <- predict_prob(X[held, , drop = FALSE],
+                               logistic_irls(X[!held, , drop = FALSE], y[!held]))
+  }
+  pred
 }
 
 #' Mean predicted vs actual by prediction quintile (stable ties as in Python).

@@ -99,3 +99,19 @@ def test_pair_counts_on_a_tiny_frame(draft):
     # made {1, 5} x missed {5, 9}: 1<5, 1<9, 5=5 (tie), 5<9
     assert (pc["pairs"], pc["right"], pc["tied"], pc["wrong"]) == (4, 3, 1, 0)
     assert pc["auc"] == (3 + 0.5) / 4
+
+
+def test_wilson_interval_known_values(draft):
+    lo, hi = draft.wilson(0, 10)
+    assert lo == pytest.approx(0.0, abs=1e-12) and 0 < hi < 0.35
+    lo, hi = draft.wilson(29, 32)
+    assert lo < 29 / 32 < hi < 1
+
+
+def test_percentile_ci_matches_type7(draft):
+    lo, hi = draft.percentile_ci(np.arange(101, dtype=float))
+    assert (lo, hi) == pytest.approx((2.5, 97.5))
+
+
+def test_coin_flip_pick_is_one_based(draft):
+    assert draft.coin_flip_pick(np.array([0.9, 0.7, 0.52, 0.3])) == 3

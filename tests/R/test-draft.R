@@ -35,3 +35,11 @@ test_that("log loss matches the closed form", {
   expect_equal(log_loss(c(0.9, 0.1), c(1, 0)), -log(0.9))
 })
 
+
+test_that("Wilson interval and percentile interval match the Python side", {
+  w <- wilson(0, 10)
+  expect_equal(unname(w[["lo"]]), 0, tolerance = 1e-12)
+  expect_true(w[["hi"]] > 0 && w[["hi"]] < 0.35)
+  expect_equal(percentile_ci(0:100), c(2.5, 97.5))
+  expect_equal(coin_flip_pick(c(0.9, 0.7, 0.52, 0.3)), 3L)
+})

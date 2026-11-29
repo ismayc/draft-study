@@ -1,0 +1,6 @@
+check,value,threshold,direction,passed
+inferred draft year agrees with DraftHistory (share of name matches),0.9878472222222222,0.97,>=,TRUE
+lottery picks from colleges matched to Torvik,0.9863945578231292,0.98,>=,TRUE
+base rate of rotation outcome in a sane band,0.5430579964850614,0.25,>=,TRUE
+pick-only test AUC beats coin flip decisively,0.8292282430213465,0.65,>=,TRUE
+base rate bounded above,0.5430579964850614,0.6,<=,TRUE

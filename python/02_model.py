@@ -35,6 +35,20 @@ TEST_YEARS = range(2019, 2023)
 ROTATION_MIN = 2000.0        # NBA minutes within 3 seasons of the draft
 CLASS_NUM = {"Fr": 1, "So": 2, "Jr": 3, "Sr": 4}
 
+# Uncertainty and robustness settings, mirrored in R/functions.R.
+# Bootstrap draws and seed: each language draws its own resamples, so
+# interval endpoints reconcile within a tolerance, not exactly.
+N_BOOT = 2000
+SEED = 20261128
+CI_LEVEL = 0.95
+# Random-row split check: fold = PERSON_ID mod CV_FOLDS, an arbitrary
+# assignment unrelated to draft class that both languages reproduce exactly.
+CV_FOLDS = 5
+# Pick bands for the observed-versus-fitted check on the pick curve.
+PICK_BANDS = [(1, 3), (4, 10), (11, 20), (21, 30), (31, 40), (41, 50), (51, 60)]
+# How many players to list at each end of the college-stats shift ranking.
+N_SHIFT = 10
+
 FEATURES = ["log_pick", "age", "ht_in", "obpm", "dbpm", "usg", "ts_per",
             "orb_per", "drb_per", "ast_per", "to_per", "blk_per", "stl_per",
             "three_a_pg", "ftr", "class_num"]
@@ -140,6 +154,135 @@ def quintile_calibration(pred: np.ndarray, y: np.ndarray) -> pl.DataFrame:
             .agg(n=pl.len(), mean_pred=pl.col("pred").mean(),
                  actual=pl.col("y").mean())
             .sort("quintile"))
+
+
+def design(frame: pl.DataFrame, features: list[str]) -> np.ndarray:
+    return np.column_stack([np.ones(frame.height)]
+                           + [frame[f].to_numpy() for f in features])
+
+
+def wilson(k: int, n: int, level: float = CI_LEVEL) -> tuple[float, float]:
+    """Wilson score interval for a proportion k / n."""
+    from statistics import NormalDist
+    z = NormalDist().inv_cdf(0.5 + level / 2)
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return float(centre - half), float(centre + half)
+
+
+def percentile_ci(draws: np.ndarray, level: float = CI_LEVEL) -> tuple[float, float]:
+    """Percentile interval (linear interpolation, R quantile type 7)."""
+    lo, hi = np.quantile(draws, [(1 - level) / 2, (1 + level) / 2])
+    return float(lo), float(hi)
+
+
+def out_of_fold(df: pl.DataFrame, features: list[str],
+                fold: np.ndarray) -> np.ndarray:
+    """Out-of-fold predictions: each fold scored by a model fit on the rest."""
+    X, y = design(df, features), df["rotation"].to_numpy().astype(float)
+    pred = np.empty(df.height)
+    for k in np.unique(fold):
+        held = fold == k
+        pred[held] = predict(X[held], logistic_irls(X[~held], y[~held]))
+    return pred
+
+
+def split_comparison(df: pl.DataFrame, m0: dict, m1: dict) -> pl.DataFrame:
+    """The same two models scored four ways: in sample on the training
+    classes, a random-row split, leave-one-class-out, and the era holdout.
+    Answers whether the null depends on how the split is drawn."""
+    y = df["rotation"].to_numpy().astype(float)
+    rows = [("in_sample_train", "in sample (fit and scored on train classes)",
+             m0["train_auc"], m1["train_auc"], m0["train_logloss"],
+             m1["train_logloss"])]
+    folds = {
+        "random_rows": ("random-row split (fold = PERSON_ID mod "
+                        f"{CV_FOLDS}), all classes",
+                        df["PERSON_ID"].to_numpy() % CV_FOLDS),
+        "leave_one_class_out": ("leave one draft class out, all classes",
+                                df["SEASON"].to_numpy()),
+    }
+    for key, (label, fold) in folds.items():
+        p0 = out_of_fold(df, ["log_pick"], fold)
+        p1 = out_of_fold(df, FEATURES, fold)
+        rows.append((key, label, auc(p0, y), auc(p1, y), log_loss(p0, y),
+                     log_loss(p1, y)))
+    rows.append(("era_holdout", "era holdout (train 2011-2018, test 2019-2022)",
+                 m0["test_auc"], m1["test_auc"], m0["test_logloss"],
+                 m1["test_logloss"]))
+    out = pl.DataFrame(rows, schema=["split", "label", "auc_pick_only",
+                                     "auc_pick_plus_college",
+                                     "logloss_pick_only",
+                                     "logloss_pick_plus_college"], orient="row")
+    return out.with_columns(
+        auc_gain=pl.col("auc_pick_plus_college") - pl.col("auc_pick_only"))
+
+
+def bootstrap_test(m0: dict, m1: dict, rng: np.random.Generator) -> pl.DataFrame:
+    """Player bootstrap of the held-out classes: resample the test players
+    with replacement and rescore the fixed predictions. The difference rows
+    are paired (the same resample for both models)."""
+    y, a, b = m0["y_test"], m0["pred_test"], m1["pred_test"]
+    n = len(y)
+    draws = np.empty((N_BOOT, 5))
+    for i in range(N_BOOT):
+        idx = rng.integers(0, n, n)
+        yi, ai, bi = y[idx], a[idx], b[idx]
+        a0, a1 = auc(ai, yi), auc(bi, yi)
+        l0, l1 = log_loss(ai, yi), log_loss(bi, yi)
+        draws[i] = (a0, a1, a1 - a0, l0, l1 - l0)
+    est = (m0["test_auc"], m1["test_auc"], m1["test_auc"] - m0["test_auc"],
+           m0["test_logloss"], m1["test_logloss"] - m0["test_logloss"])
+    names = ["test_auc_pick_only", "test_auc_pick_plus_college",
+             "test_auc_gain", "test_logloss_pick_only", "test_logloss_change"]
+    rows = []
+    for j, name in enumerate(names):
+        lo, hi = percentile_ci(draws[:, j])
+        rows.append((name, est[j], lo, hi, "test player", N_BOOT))
+    return pl.DataFrame(rows, schema=["stat", "estimate", "lo", "hi", "unit",
+                                      "draws"], orient="row")
+
+
+def coin_flip_pick(curve: np.ndarray) -> int:
+    """First pick (1-based) whose curve value is closest to one half."""
+    return int(np.argmin(np.abs(curve - 0.5))) + 1
+
+
+def bootstrap_curve(df: pl.DataFrame, rng: np.random.Generator
+                    ) -> tuple[pl.DataFrame, tuple[float, float]]:
+    """Player bootstrap of the training classes: refit the pick-only model on
+    each resample, keep the curve over picks 1-60 and its coin-flip pick."""
+    train = df.filter(pl.col("SEASON").is_in(list(TRAIN_YEARS)))
+    X, y = design(train, ["log_pick"]), train["rotation"].to_numpy().astype(float)
+    grid = np.column_stack([np.ones(60), np.log(np.arange(1, 61))])
+    n = train.height
+    curves = np.empty((N_BOOT, 60))
+    flips = np.empty(N_BOOT)
+    for i in range(N_BOOT):
+        idx = rng.integers(0, n, n)
+        c = predict(grid, logistic_irls(X[idx], y[idx]))
+        curves[i], flips[i] = c, coin_flip_pick(c)
+    q = np.quantile(curves, [(1 - CI_LEVEL) / 2, (1 + CI_LEVEL) / 2], axis=0)
+    band = pl.DataFrame({"pick": np.arange(1, 61), "lo": q[0], "hi": q[1]})
+    return band, percentile_ci(flips)
+
+
+def pick_bands(df: pl.DataFrame, beta0: np.ndarray) -> pl.DataFrame:
+    """Observed rotation rate by pick band (all classes, Wilson interval)
+    next to the pick-only curve's mean fitted value for the same players."""
+    fitted = predict(design(df, ["log_pick"]), beta0)
+    f = df.with_columns(fitted=pl.Series(fitted))
+    rows = []
+    for lo, hi in PICK_BANDS:
+        b = f.filter(pl.col("OVERALL_PICK").is_between(lo, hi))
+        k, n = int(b["rotation"].sum()), b.height
+        wl, wh = wilson(k, n)
+        rows.append((f"{lo}-{hi}", lo, hi, n, k, k / n, wl, wh,
+                     float(b["fitted"].mean())))
+    return pl.DataFrame(rows, schema=["band", "pick_lo", "pick_hi", "n",
+                                      "made", "observed", "obs_lo", "obs_hi",
+                                      "fitted"], orient="row")
 
 
 def match_draftees() -> dict:
@@ -251,8 +394,9 @@ def main() -> int:
     df, diags = build_dataset()
     print(f"{diags['n_model']} drafted college players modeled "
           f"(base rate {diags['base_rate']:.3f})")
-    df.select("player_name", "team", "SEASON", "OVERALL_PICK", "min3",
-              "rotation", *FEATURES).write_csv(OUT / "model_frame.csv")
+    df = df.sort("SEASON", "OVERALL_PICK", "PERSON_ID")
+    df.select("PERSON_ID", "player_name", "team", "SEASON", "OVERALL_PICK",
+              "min3", "rotation", *FEATURES).write_csv(OUT / "model_frame.csv")
 
     m0 = fit_and_score(df, ["log_pick"])
     m1 = fit_and_score(df, FEATURES)
@@ -274,15 +418,26 @@ def main() -> int:
 
     quintile_calibration(m1["pred_test"], m1["y_test"]).write_csv(
         OUT / "calibration_test.csv")
+    quintile_calibration(m0["pred_test"], m0["y_test"]).write_csv(
+        OUT / "calibration_test_m0.csv")
 
-    surprises = (m1["test"]
-                 .with_columns(pred=pl.Series(m1["pred_test"]))
-                 .select("player_name", "SEASON", "OVERALL_PICK", "min3",
-                         "rotation", "pred")
-                 .with_columns(resid=pl.col("rotation") - pl.col("pred")))
-    surprises.sort("resid", descending=True).head(10).write_csv(
-        OUT / "model_beat_scouts.csv")
-    surprises.sort("resid").head(10).write_csv(OUT / "scouts_beat_model.csv")
+    # Every test player's forecast from the pick alone and from the pick
+    # plus college stats. shift > 0: the college stats raised the forecast.
+    (m1["test"]
+     .with_columns(p_pick_only=pl.Series(m0["pred_test"]),
+                   p_pick_plus_college=pl.Series(m1["pred_test"]))
+     .select("PERSON_ID", "player_name", "SEASON", "OVERALL_PICK", "min3",
+             "rotation", "p_pick_only", "p_pick_plus_college")
+     .with_columns(shift=pl.col("p_pick_plus_college") - pl.col("p_pick_only"))
+     .sort("shift", "PERSON_ID", descending=[True, False])
+     .write_csv(OUT / "test_predictions.csv"))
+
+    split_comparison(df, m0, m1).write_csv(OUT / "split_comparison.csv")
+    pick_bands(df, m0["beta"]).write_csv(OUT / "pick_bands.csv")
+
+    rng = np.random.default_rng(SEED)
+    boot = bootstrap_test(m0, m1, rng)
+    band, flip_ci = bootstrap_curve(df, rng)
 
     checks = pl.DataFrame({
         "check": [
@@ -312,18 +467,55 @@ def main() -> int:
     gap = np.abs(curve - 0.5)
     pl.DataFrame({"pick": picks.astype(int), "p_rotation": curve,
                   "coin_flip": (gap == gap.min()).astype(int)}).write_csv(OUT / "pick_curve.csv")
-    f = go.Figure()
-    f.add_trace(go.Scatter(x=picks, y=curve, mode="lines",
-                           name="P(rotation) from pick alone"))
-    # Mark the point the story reads off the curve: where it reaches a coin flip.
+    band.write_csv(OUT / "pick_curve_band.csv")
     cf = int(picks[gap.argmin()])
+    intervals = boot.vstack(pl.DataFrame(
+        [("coin_flip_pick", float(cf), flip_ci[0], flip_ci[1], "train player",
+          N_BOOT)],
+        schema=boot.schema, orient="row"))
+    intervals.write_csv(OUT / "intervals.csv")
+    print(intervals)
+
+    bands = pl.read_csv(OUT / "pick_bands.csv")
+    f = go.Figure()
+    # Bootstrap band (light fill, under 50% opaque) behind the fitted curve.
+    f.add_trace(go.Scatter(x=picks, y=band["hi"], mode="lines",
+                           line=dict(width=0), hoverinfo="skip",
+                           showlegend=False))
+    f.add_trace(go.Scatter(x=picks, y=band["lo"], mode="lines",
+                           line=dict(width=0), fill="tonexty",
+                           fillcolor="rgba(30,58,95,0.18)", hoverinfo="skip",
+                           name=f"{CI_LEVEL:.0%} bootstrap band"))
+    f.add_trace(go.Scatter(x=picks, y=curve, mode="lines",
+                           line=dict(color="#1E3A5F", width=2.5),
+                           name="fitted from pick alone",
+                           hovertemplate="pick %{x}: %{y:.0%}<extra></extra>"))
+    mid = (bands["pick_lo"] + bands["pick_hi"]) / 2
+    f.add_trace(go.Scatter(
+        x=mid, y=bands["observed"], mode="markers",
+        marker=dict(color="#C8102E", size=7),
+        error_y=dict(type="data", symmetric=False,
+                     array=bands["obs_hi"] - bands["observed"],
+                     arrayminus=bands["observed"] - bands["obs_lo"],
+                     color="#C8102E", thickness=1.2, width=3),
+        name="observed share, by pick band",
+        customdata=np.column_stack([bands["band"], bands["made"], bands["n"]]),
+        hovertemplate=("picks %{customdata[0]}: %{customdata[1]} of "
+                       "%{customdata[2]} (%{y:.0%})<extra></extra>")))
+    # Mark the point the story reads off the curve: where it reaches a coin flip.
     f.add_hline(y=0.5, line=dict(color="#898781", width=1, dash="dash"))
-    f.add_annotation(x=cf, y=0.5, text=f"coin flip at pick {cf}", showarrow=False,
-                     xanchor="left", yanchor="bottom", xshift=6, yshift=4)
+    # Label placed down and to the left, in the empty area under the curve,
+    # with an arrow to the crossing, so it sits on no line, band, or point.
+    f.add_annotation(x=cf, y=0.5, text=f"coin flip at pick {cf}", showarrow=True,
+                     arrowhead=0, arrowwidth=1, arrowcolor="#898781",
+                     ax=-70, ay=70)
     f.update_layout(title=f"Rotation odds fall steeply from the top pick and reach a "
                     f"coin flip at pick {cf}<br><sup>P(2,000+ NBA minutes in 3 "
                     "seasons) by pick, pick-only model fit on 2011-2018</sup>",
                     xaxis_title="overall pick", yaxis_title="P(rotation)",
+                    yaxis=dict(range=[0, 1.05]),
+                    legend=dict(x=0.99, y=0.99, xanchor="right", yanchor="top",
+                                bgcolor="rgba(255,255,255,0.85)"),
                     template="plotly_white")
     f.write_html(FIG / "fig1_pick_curve_py.html", include_plotlyjs="cdn")
 
