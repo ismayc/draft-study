@@ -18,7 +18,7 @@ thousands of scout-hours. Beating it is the bar.
 <div class="sub">Out-of-era prediction of rotation outcomes from draft position only (95% interval 0.766 to 0.880).</div></div>
 <div class="tile"><div class="label">In-sample flattery</div>
 <div class="value">0.844 &rarr; 0.862</div>
-<div class="sub">The gain a training-set score reports as skill. Scored on players the model did not see, it is gone.</div></div>
+<div class="sub">The gain a training-set score reports as skill. Scored on players the model did not see, the estimate falls to 0.000, though its 95% interval still includes a gain this size.</div></div>
 <div class="tile"><div class="label">Sample</div>
 <div class="value">569</div>
 <div class="sub">Drafted college players, 2011&ndash;2022, every historical mismatch in a committed alias table or allowlist.</div></div>
@@ -113,13 +113,13 @@ round needs evidence that its information is private.
 
 <div class="eyebrow beat">The lesson</div>
 
-## An edge has to come from information the consensus doesn't hold
+## An edge likely needs information the consensus does not hold
 
-That is the study's actual thesis, and it is a decision-making principle
-rather than a model: **an edge has to come from information the consensus
-does not already hold** (medicals, workouts, intel, or data nobody else
-has). A model built from public box-score inputs and scored on drafts it
-never saw shows what those inputs add beyond the pick, which here is no
+The result is consistent with a decision-making principle, though it does
+not prove it: **an edge likely needs information the consensus does not
+already hold** (medicals, workouts, intel, or data nobody else has). A
+model built from public box-score inputs and scored on drafts it never saw
+shows what those inputs add beyond the pick, which here is no
 detectable gain. That is a result about one feature set, one model family,
 and one outcome, not a ceiling on all public information, and it is worth
 more to a front office than another flattering backtest. The same
@@ -151,7 +151,7 @@ is worth nothing at all.
   out of frame.
 - **The interval treats the 4 held-out classes as
   fixed.** It resamples players within them; an interval that also
-  resampled classes would be wider.
+  resampled classes would likely be wider.
 - **The curve measures minutes, not trade value.** It is a base rate for a
   typical player at each pick, not the odds for a player a team's own model
   rates highly.

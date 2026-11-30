@@ -245,7 +245,7 @@ fig1 <- ggplot(band, aes(pick)) +
                   aes(x = mid, y = observed, ymin = obs_lo, ymax = obs_hi),
                   colour = "#C8102E", size = 0.3) +
   geom_hline(yintercept = 0.5, linetype = "dashed", colour = "#898781") +
-  labs(title = "What a draft slot is worth: P(2,000+ min in 3 seasons) by pick",
+  labs(title = "Base rate of a rotation player (2,000+ min in 3 seasons) by draft slot",
        subtitle = "Line: pick-only fit (2011-2018) with bootstrap band. Points: observed share by pick band.",
        x = "overall pick", y = "P(rotation)") +
   theme_minimal()

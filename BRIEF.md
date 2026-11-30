@@ -30,8 +30,11 @@ interval endpoints within a stated tolerance.
 Era holdout (train 2011-2018, test 2019-2022): M1
 gains +0.018 AUC in-sample and 0.000 out-of-sample
 (95% interval -0.025 to +0.026, player bootstrap of the 192
-test players) with worse log-loss: clean overfit, reported as the finding
-rather than hidden behind the train table. A random-row split
+test players) with a log-loss change of +0.010
+(95% interval -0.028 to +0.045): the
+in-sample gain did not carry over to unseen drafts as a point estimate,
+though the 95% AUC interval still includes a gain that size. That is
+reported as the finding rather than hidden behind the train table. A random-row split
 (5 folds) and leave-one-class-out give the same answer (AUC
 change -0.010 and -0.005), so the null does not depend on the
 split; only the in-sample score flatters M1. Limitations stated: a minutes
@@ -44,8 +47,10 @@ family, and n too small to rule out a small gain.
 - Tested whether public college stats add draft insight beyond the pick
   itself, on twelve draft classes with a held-out four-class test.
 - No detectable gain: on drafts the model never saw, the college stats did
-  not improve on the pick, and the in-sample "improvement" disappeared. A
-  small gain cannot be ruled out, and the minutes outcome favors the pick.
+  not improve on the pick. The estimated gain fell to about zero, though the
+  uncertainty around it still includes a gain the size of the in-sample
+  one. A small gain cannot be ruled out, and the minutes outcome favors the
+  pick.
 - Byproduct: a probability-by-pick curve (very likely near the top, a coin
   flip by the late first) as a base rate for valuing picks. Its simple form
   is checked against the observed share by pick band, published next to
